@@ -1,7 +1,7 @@
-import { Document, Model, Schema, Types, model, models } from 'mongoose';
-import { Event } from './event.model';
+import { Schema, model, models, Document, Types } from 'mongoose';
+import Event from './event.model';
 
-// Booking document shape used across the app.
+// TypeScript interface for Booking document
 export interface IBooking extends Document {
   eventId: Types.ObjectId;
   email: string;
@@ -9,56 +9,68 @@ export interface IBooking extends Document {
   updatedAt: Date;
 }
 
-// Simple but robust email validation regex.
-const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
 const BookingSchema = new Schema<IBooking>(
   {
     eventId: {
       type: Schema.Types.ObjectId,
       ref: 'Event',
-      required: true,
-      index: true, // index for efficient queries by event
+      required: [true, 'Event ID is required'],
     },
     email: {
       type: String,
-      required: true,
-      lowercase: true,
+      required: [true, 'Email is required'],
       trim: true,
+      lowercase: true,
       validate: {
-        validator(value: string): boolean {
-          return emailRegex.test(value);
+        validator: function (email: string) {
+          // RFC 5322 compliant email validation regex
+          const emailRegex = /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$/;
+          return emailRegex.test(email);
         },
-        message: 'Invalid email address.',
+        message: 'Please provide a valid email address',
       },
     },
   },
   {
-    // createdAt and updatedAt are managed automatically.
-    timestamps: true,
+    timestamps: true, // Auto-generate createdAt and updatedAt
   }
 );
 
-// Additional index on eventId for optimized read patterns.
-BookingSchema.index({ eventId: 1 });
+// Pre-save hook to validate events exists before creating booking
+BookingSchema.pre('save', async function (next) {
+  const booking = this as IBooking;
 
-// Pre-save hook to validate email and ensure referenced event exists.
-BookingSchema.pre('save', async function (this: IBooking, next) {
-  const doc = this;
+  // Only validate eventId if it's new or modified
+  if (booking.isModified('eventId') || booking.isNew) {
+    try {
+      const eventExists = await Event.findById(booking.eventId).select('_id');
 
-  // Defensive email validation in the hook as well.
-  if (!emailRegex.test(doc.email)) {
-    return next(new Error('Invalid email address.'));
-  }
-
-  // Ensure the referenced Event exists before creating a booking.
-  const eventExists = await Event.exists({ _id: doc.eventId });
-  if (!eventExists) {
-    return next(new Error('Referenced event does not exist.'));
+      if (!eventExists) {
+        const error = new Error(`Event with ID ${booking.eventId} does not exist`);
+        error.name = 'ValidationError';
+        return next(error);
+      }
+    } catch {
+      const validationError = new Error('Invalid events ID format or database error');
+      validationError.name = 'ValidationError';
+      return next(validationError);
+    }
   }
 
   next();
 });
 
-export const Booking: Model<IBooking> =
-  (models.Booking as Model<IBooking> | undefined) ?? model<IBooking>('Booking', BookingSchema);
+// Create index on eventId for faster queries
+BookingSchema.index({ eventId: 1 });
+
+// Create compound index for common queries (events bookings by date)
+BookingSchema.index({ eventId: 1, createdAt: -1 });
+
+// Create index on email for user booking lookups
+BookingSchema.index({ email: 1 });
+
+// Enforce one booking per events per email
+BookingSchema.index({ eventId: 1, email: 1 }, { unique: true, name: 'uniq_event_email' });
+const Booking = models.Booking || model<IBooking>('Booking', BookingSchema);
+
+export default Booking;
