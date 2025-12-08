@@ -3,9 +3,14 @@ import ExploreBtn from './components/ExploreBtn';
 import EventCard from './components/EventCard';
 import Image from 'next/image';
 import { events } from '@/lib/constants';
+import { IEvent } from '@/database';
  
+const BASE_URL = process.env.NEXT_PUBLIC_BASE_URL
+const Home = async () => {
 
-const Home = () => {
+  const response = await fetch(`${BASE_URL}/api/events`);
+  const { events } = await response.json();
+
   return(
 
     <section>   
@@ -18,7 +23,7 @@ const Home = () => {
 
           <ul className="events">
             {
-              events.map((event) => (
+              events && events.length>0 && events.map((event : IEvent) => (
                 <li key={event.title}>
                     <EventCard {...event}/>
                 </li>
